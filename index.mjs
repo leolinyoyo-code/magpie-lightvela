@@ -534,8 +534,8 @@ export async function LightVelaAuthPlugin({ client, magpie } = {}, options = {})
     } catch {}
   }
   // 积分读一次缓存几分钟，Providers 页面反复刷时不去打平台接口。
-  let cachedUsage = null
-  let cachedAt = 0
+  // 按账号分开存：多个账号共用一份缓存会让后面的账号拿到前一个账号的用量和 user。
+  const usageCache = new Map()
 
   return {
     async config(cfg) {
@@ -668,13 +668,14 @@ export async function LightVelaAuthPlugin({ client, magpie } = {}, options = {})
         const meta = metaOf(auth)
         if (!auth?.access) return null
         if (!meta.token) return { plan: "LightVela", signIn: "kept" }
-        if (cachedUsage && Date.now() - cachedAt < USAGE_TTL) return cachedUsage
+        const cacheKey = auth.access || auth.accountId || ""
+        const cached = usageCache.get(cacheKey)
+        if (cached && Date.now() - cached.at < USAGE_TTL) return { ...cached.data }
         try {
           const got = await readUsage(meta.token)
           if (!got) return { plan: "LightVela", signIn: "kept" }
           const out = { ...got, ...(auth.accountId ? { user: String(auth.accountId) } : {}), signIn: "kept" }
-          cachedUsage = out
-          cachedAt = Date.now()
+          usageCache.set(cacheKey, { at: Date.now(), data: out })
           return out
         } catch (e) {
           if (e?.status === 401) {
